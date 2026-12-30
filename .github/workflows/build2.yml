@@ -1,0 +1,104 @@
+name: Build Broz Client v2
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare project
+        run: |
+          git clone --depth 1 https://github.com/FabricMC/fabric-example-mod.git /tmp/t
+          cp -a /tmp/t/. .
+          MC="1.21.11"
+          YARN=$(curl -s "https://meta.fabricmc.net/v2/versions/yarn/$MC" | jq -r '.[0].version')
+          LOADER=$(curl -s "https://meta.fabricmc.net/v2/versions/loader" | jq -r '.[0].version')
+          FAPI=$(curl -s "https://api.modrinth.com/v2/project/fabric-api/version" | jq -r '.[0].version_number')
+          sed -i "s/^minecraft_version=.*/minecraft_version=$MC/" gradle.properties
+          sed -i "s/^yarn_mappings=.*/yarn_mappings=$YARN/" gradle.properties
+          sed -i "s/^loader_version=.*/loader_version=$LOADER/" gradle.properties
+          sed -i "s/^fabric_version=.*/fabric_version=$FAPI/" gradle.properties
+          sed -i "s/^mod_version=.*/mod_version=1.0.0/" gradle.properties
+      - name: Write Broz Client code
+        run: |
+          rm -rf src/main/java src/client/java
+          mkdir -p src/client/java/com/broz/client
+          cat <<'EOF' > src/main/resources/fabric.mod.json
+          {
+            "schemaVersion": 1,
+            "id": "brozclient",
+            "version": "1.0.0",
+            "name": "Broz Client",
+            "description": "Broz Client",
+            "environment": "client",
+            "entrypoints": {
+              "client": ["com.broz.client.BrozClient"]
+            },
+            "depends": {
+              "fabricloader": ">=0.15.0",
+              "minecraft": "~1.21.11",
+              "java": ">=21",
+              "fabric-api": "*"
+            }
+          }
+          EOF
+          cat <<'EOF' > src/client/java/com/broz/client/BrozClient.java
+          package com.broz.client;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
+          import net.minecraft.client.option.KeyBinding;
+          import net.minecraft.client.util.InputUtil;
+          import net.minecraft.util.Identifier;
+
+          public class BrozClient implements ClientModInitializer {
+              @Override
+              public void onInitializeClient() {
+                  KeyBinding.Category category = KeyBinding.Category.create(Identifier.of("brozclient", "main"));
+
+                  KeyBinding openMenu = KeyBindingHelper.registerKeyBinding(new KeyBinding(
+                      "key.brozclient.open_menu",
+                      InputUtil.Type.KEYSYM,
+                      InputUtil.GLFW_KEY_RIGHT_SHIFT,
+                      category
+                  ));
+
+                  ClientTickEvents.END_CLIENT_TICK.register(client -> {
+                      while (openMenu.wasPressed()) {
+                          if (client.player != null) {
+                              client.setScreen(new BrozMenuScreen());
+                          }
+                      }
+                  });
+              }
+          }
+          EOF
+          cat <<'EOF' > src/client/java/com/broz/client/BrozMenuScreen.java
+          package com.broz.client;
+
+          import net.minecraft.client.gui.screen.Screen;
+          import net.minecraft.text.Text;
+
+          public class BrozMenuScreen extends Screen {
+              public BrozMenuScreen() {
+                  super(Text.literal("Broz Client"));
+              }
+          }
+          EOF
+      - name: Build
+        run: |
+          chmod +x gradlew
+          ./gradlew build --no-daemon
+          mkdir -p output
+          find build/libs -maxdepth 1 -name "*.jar" ! -name "*-dev*" ! -name "*-sources*" -exec cp {} output/BrozClient-1.21.11.jar \;
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BrozClient
+          path: output/BrozClient-1.21.11.jar
